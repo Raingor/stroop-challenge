@@ -8,6 +8,8 @@ import {
   COLORS,
   compareBest,
   createPrompt,
+  DIFFICULTIES,
+  difficultyKey,
   expectedAnswer,
   formatSeconds,
   isCorrect,
@@ -18,6 +20,7 @@ import {
   type BestScore,
   type ColorKey,
   type Prompt,
+  type Difficulty,
 } from './engine';
 
 type Phase = 'ready' | 'playing' | 'finished';
@@ -38,7 +41,7 @@ app.innerHTML = `
 
     <section class="hero" aria-labelledby="page-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span></span> 45 秒，别被颜色骗了</p>
+        <p class="eyebrow"><span></span> 看清要求，别被颜色骗了</p>
         <h1 id="page-title">字在说一件事，<br /><em>颜色却在捣乱。</em></h1>
         <p class="hero-lead">这是一局短短的抗干扰冲刺。随机要求「点字义」或「点颜色」：读题、压住冲动，然后选下方正确的颜色按钮。</p>
       </div>
@@ -102,6 +105,7 @@ app.innerHTML = `
           <span class="meter-count" id="answered">0 题</span>
         </div>
 
+        <label class="challenge-picker">难度 <select id="difficulty"><option value="easy">轻松 · 60 秒</option><option value="standard" selected>标准 · 45 秒</option><option value="fast">加速 · 30 秒</option></select><span id="difficultyHelp"></span></label>
         <div class="game-actions">
           <button class="primary-button" id="start" type="button"><span>开始 45 秒</span>${icon('timer')}</button>
           <button class="text-button" id="restart" type="button">${icon('restart')}<span>重新开始</span></button>
@@ -143,7 +147,7 @@ app.innerHTML = `
 
         <div class="result-card" id="resultCard" hidden>
           <div class="result-stamp">TIME UP</div>
-          <div class="card-heading"><span>本轮结束</span><span class="tiny-note">45 秒冲刺</span></div>
+          <div class="card-heading"><span>本轮结束</span><span class="tiny-note" id="resultDifficulty">标准 · 45 秒</span></div>
           <dl class="result-list">
             <div><dt>得分</dt><dd id="resultScore">0</dd></div>
             <div><dt>答对</dt><dd id="resultCorrect">0 题</dd></div>
@@ -157,7 +161,7 @@ app.innerHTML = `
           <ol class="how-list">
             <li><span class="how-icon">${icon('palette')}</span><div><b>点字义</b><p>看到「点字义」时，选汉字真正写出的颜色。</p></div></li>
             <li><span class="how-icon">${icon('spark')}</span><div><b>点颜色</b><p>看到「点颜色」时，别管字写什么，只看它身上的墨色。</p></div></li>
-            <li><span class="how-icon">${icon('paw')}</span><div><b>错会扣时</b><p>答对加 10 分，答错会少 3 秒；快和准一起要。</p></div></li>
+            <li><span class="how-icon">${icon('paw')}</span><div><b>错会扣时</b><p id="penaltyHelp">答对加 10 分，答错会少 3 秒；快和准一起要。</p></div></li>
           </ol>
         </div>
       </aside>
@@ -180,10 +184,12 @@ const againButton = $<HTMLButtonElement>('#again');
 const soundButton = $<HTMLButtonElement>('#sound');
 const bearImg = $<HTMLImageElement>('#bearImg');
 const announcement = $('#announcement');
+let difficulty: Difficulty = 'standard';
+const settings = () => DIFFICULTIES[difficulty];
 
 function readBest(): BestScore | null {
   try {
-    return parseBest(localStorage.getItem(BEST_KEY));
+    return parseBest(localStorage.getItem(difficultyKey(BEST_KEY, difficulty)));
   } catch {
     return null;
   }
@@ -191,7 +197,7 @@ function readBest(): BestScore | null {
 
 function writeBest(best: BestScore): void {
   try {
-    localStorage.setItem(BEST_KEY, serializeBest(best));
+    localStorage.setItem(difficultyKey(BEST_KEY, difficulty), serializeBest(best));
   } catch {
     // Storage is optional.
   }
@@ -323,8 +329,13 @@ function render(): void {
   $('#moodFace').innerHTML = moodFace(mood);
   $('#companion').dataset.mood = mood;
   $('#statusLight').dataset.phase = state.phase === 'playing' ? 'playing' : state.phase === 'finished' ? 'complete' : 'idle';
-  $('#timeFill').style.width = `${(remaining / (ROUND_SECONDS * 1000)) * 100}%`;
-  $('#answered').textContent = `${state.attempts} 题`;
+  $('#timeFill').style.width = `${(remaining / (settings().seconds * 1000)) * 100}%`;
+  $('#answered').textContent = `答对 ${state.correct} / 作答 ${state.attempts} 题`;
+  $<HTMLSelectElement>('#difficulty').disabled = state.phase === 'playing';
+  $('#difficultyHelp').textContent = `答错扣 ${settings().penalty} 秒 · 分档纪录`;
+  $('#penaltyHelp').textContent = `答对加 10 分，答错少 ${settings().penalty} 秒；准确率 = 答对数 ÷ 作答数。`;
+  startButton.querySelector('span')!.textContent = `开始 ${settings().seconds} 秒`;
+  $('#resultDifficulty').textContent = `${settings().label} · ${settings().seconds} 秒`;
   game.dataset.phase = state.phase;
   game.dataset.score = String(state.score);
   game.dataset.correct = String(state.correct);
@@ -338,7 +349,7 @@ function render(): void {
   soundButton.innerHTML = icon(state.muted ? 'muted' : 'sound');
   for (const button of choiceButtons) {
     const key = button.dataset.choice as ColorKey;
-    button.disabled = state.phase !== 'playing';
+    button.disabled = state.phase !== 'playing' || state.lastCorrect !== null;
     button.classList.toggle('is-wrong', state.lastCorrect === false && state.lastChoice === key);
     button.classList.toggle('is-correct', state.lastCorrect === true && state.lastChoice === key);
   }
@@ -387,7 +398,7 @@ function startTicker(): void {
   timer = window.setInterval(() => {
     const remaining = remainingNow();
     $('#timeLeft').innerHTML = `${(remaining / 1000).toFixed(1)}<small> 秒</small>`;
-    $('#timeFill').style.width = `${(remaining / (ROUND_SECONDS * 1000)) * 100}%`;
+    $('#timeFill').style.width = `${(remaining / (settings().seconds * 1000)) * 100}%`;
     game.dataset.remaining = String(Math.ceil(remaining));
     if (remaining <= 0) finishGame();
   }, 80);
@@ -408,7 +419,7 @@ function resetRound(): void {
   state.score = 0;
   state.correct = 0;
   state.attempts = 0;
-  state.remainingMs = ROUND_SECONDS * 1000;
+  state.remainingMs = settings().seconds * 1000;
   state.lastChoice = null;
   state.lastCorrect = null;
   $('#resultCard').hidden = true;
@@ -419,8 +430,8 @@ function startGame(): void {
   resetRound();
   state.phase = 'playing';
   state.startedAt = performance.now();
-  state.endAt = state.startedAt + ROUND_SECONDS * 1000;
-  state.remainingMs = ROUND_SECONDS * 1000;
+  state.endAt = state.startedAt + settings().seconds * 1000;
+  state.remainingMs = settings().seconds * 1000;
   nextPrompt();
   startTicker();
   ensureAudio();
@@ -430,6 +441,7 @@ function startGame(): void {
 function finishGame(): void {
   if (state.phase !== 'playing') return;
   stopTimer();
+  window.clearTimeout(feedbackTimer);
   state.phase = 'finished';
   state.remainingMs = 0;
   const acc = accuracy(state.correct, state.attempts);
@@ -446,7 +458,8 @@ function finishGame(): void {
 }
 
 function answer(choice: ColorKey): void {
-  if (state.phase !== 'playing' || !state.prompt) return;
+  if (state.phase !== 'playing' || !state.prompt || state.lastCorrect !== null) return;
+  if (remainingNow() <= 0) { finishGame(); return; }
   const correct = isCorrect(state.prompt, choice);
   state.attempts += 1;
   state.lastChoice = choice;
@@ -457,18 +470,26 @@ function answer(choice: ColorKey): void {
     state.score = applyCorrect(state.score);
     toneAt(540, 0, 0.1, 'sine', 0.03);
   } else {
-    state.endAt = applyPenalty(state.endAt - performance.now()) + performance.now();
+    const now = performance.now();
+    state.endAt = applyPenalty(state.endAt - now, settings().penalty) + now;
     toneAt(130, 0, 0.2, 'triangle', 0.03);
   }
 
   render();
-  announce(correct ? '正确。' : '答错，扣 3 秒。');
+  announce(correct ? '正确。' : `答错，扣 ${settings().penalty} 秒。`);
+  if (remainingNow() <= 0) { finishGame(); return; }
 
   window.clearTimeout(feedbackTimer);
   feedbackTimer = window.setTimeout(() => {
     if (state.phase === 'playing') nextPrompt();
-  }, correct ? 210 : 520);
+  }, correct ? settings().correctDelay : settings().wrongDelay);
 }
+
+$('#difficulty').addEventListener('change', event => {
+  const value = (event.target as HTMLSelectElement).value;
+  difficulty = value === 'easy' || value === 'fast' ? value : 'standard';
+  resetRound();
+});
 
 for (const button of choiceButtons) {
   button.addEventListener('click', () => answer(button.dataset.choice as ColorKey));

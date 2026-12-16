@@ -59,8 +59,19 @@ export function applyCorrect(score: number): number {
   return score + 10;
 }
 
-export function applyPenalty(remainingMs: number): number {
-  return Math.max(0, remainingMs - WRONG_PENALTY * 1000);
+export const DIFFICULTIES = {
+  easy: { label: '轻松', seconds: 60, penalty: 2, correctDelay: 320, wrongDelay: 650 },
+  standard: { label: '标准', seconds: 45, penalty: 3, correctDelay: 210, wrongDelay: 520 },
+  fast: { label: '加速', seconds: 30, penalty: 4, correctDelay: 120, wrongDelay: 320 },
+} as const;
+export type Difficulty = keyof typeof DIFFICULTIES;
+
+export function difficultyKey(base: string, difficulty: Difficulty): string {
+  return difficulty === 'standard' ? base : `${base}:${difficulty}`;
+}
+
+export function applyPenalty(remainingMs: number, penaltySeconds = WRONG_PENALTY): number {
+  return Math.max(0, remainingMs - penaltySeconds * 1000);
 }
 
 export function accuracy(correct: number, attempts: number): number {
