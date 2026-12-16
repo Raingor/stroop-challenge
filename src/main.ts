@@ -1,5 +1,6 @@
 import './style.css';
 import { icon } from './icons';
+import { awardGamePoints, mountPointsPanel } from './points';
 import {
   accuracy,
   applyCorrect,
@@ -174,6 +175,7 @@ app.innerHTML = `
     <p id="announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
 `;
+mountPointsPanel('stroop-challenge');
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const game = $('#game');
@@ -440,6 +442,7 @@ function startGame(): void {
 
 function finishGame(): void {
   if (state.phase !== 'playing') return;
+  awardGamePoints('stroop-challenge', String(Date.now()));
   stopTimer();
   window.clearTimeout(feedbackTimer);
   state.phase = 'finished';
